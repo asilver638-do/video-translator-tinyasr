@@ -1,5 +1,6 @@
 /* TinyASR WebAssembly bridge. Upstream: https://github.com/dkaraush/tinyasr (GPL-3.0-or-later). */
 const MODEL_BASE = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/";
+const MODEL_CACHE = "jisr-tinyasr-models-v1";
 let api = null;
 let modelPtr = 0;
 let modelFile = "";
@@ -31,8 +32,25 @@ async function unpack(buffer) {
   return new Response(new Blob([buffer]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
 }
 async function fetchModel(name) {
-  const response = await fetch(MODEL_BASE + name + ".gz");
+  const url = MODEL_BASE + name + ".gz";
+  let cache = null;
+  try {
+    cache = await caches.open(MODEL_CACHE);
+    const saved = await cache.match(url);
+    if (saved) {
+      postMessage({ type: "status", text: "استخدام نموذج اللغة المحفوظ على هذا الجهاز…" });
+      return unpack(await saved.arrayBuffer());
+    }
+  } catch (error) {
+    console.warn("TinyASR model cache unavailable:", error);
+  }
+  postMessage({ type: "status", text: "تنزيل نموذج اللغة لأول مرة… سيُحفظ على الجهاز لإعادة استخدامه لاحقًا." });
+  const response = await fetch(url);
   if (!response.ok) throw new Error("تعذر تنزيل نموذج اللغة (HTTP " + response.status + ").");
+  if (cache) {
+    try { await cache.put(url, response.clone()); }
+    catch (error) { console.warn("Could not persist TinyASR model:", error); }
+  }
   return unpack(await response.arrayBuffer());
 }
 async function loadModel(file) {
